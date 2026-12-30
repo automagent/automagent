@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { RunConfig } from '../agent-runner.js';
 
 // ---------------------------------------------------------------------------
@@ -112,7 +112,7 @@ async function waitForQuestion(maxTicks = 50): Promise<void> {
  * resetModules clears the module registry so hoisted vi.mock() factories
  * no longer apply. We re-register everything with vi.doMock().
  */
-function reapplyAllMocks(): void {
+function reapplyAllMocks(missingSdk?: '@anthropic-ai/sdk' | 'openai'): void {
   vi.doMock('ora', () => ({
     default: vi.fn(() => spinnerMock),
   }));
@@ -130,12 +130,14 @@ function reapplyAllMocks(): void {
   vi.doMock('node:readline', () => ({
     createInterface: vi.fn(() => rlMock),
   }));
-  vi.doMock('@anthropic-ai/sdk', () => ({
-    default: anthropicConstructorSpy,
-  }));
-  vi.doMock('openai', () => ({
-    default: openaiConstructorSpy,
-  }));
+  vi.doMock('@anthropic-ai/sdk', () => {
+    if (missingSdk === '@anthropic-ai/sdk') throw new Error('Cannot find module');
+    return { default: anthropicConstructorSpy };
+  });
+  vi.doMock('openai', () => {
+    if (missingSdk === 'openai') throw new Error('Cannot find module');
+    return { default: openaiConstructorSpy };
+  });
 }
 
 // Suppress console.log during tests
@@ -674,25 +676,15 @@ describe('agent-runner', () => {
   // 8. Missing SDK — helpful error
   //
   // These tests use vi.resetModules() which clears the module cache and all
-  // mock registrations. They are placed last and each test fully restores
-  // the mock state via reapplyAllMocks() in afterEach.
+  // mock registrations. They are placed last, and each test registers
+  // its own mocks. Mock a module only once per test: vitest resolves pending
+  // mocks concurrently, so with two for one module either could win.
   // =========================================================================
 
   describe('missing SDK error', () => {
-    afterEach(() => {
-      // Restore module cache and mocks to a clean state for any subsequent tests
-      vi.resetModules();
-      reapplyAllMocks();
-    });
-
     it('throws install instructions when Anthropic SDK import fails', async () => {
       vi.resetModules();
-      reapplyAllMocks();
-
-      // Override the SDK mock to throw (simulating missing package)
-      vi.doMock('@anthropic-ai/sdk', () => {
-        throw new Error('Cannot find module');
-      });
+      reapplyAllMocks('@anthropic-ai/sdk');
 
       const { runAgent } = await import('../agent-runner.js');
 
@@ -703,11 +695,7 @@ describe('agent-runner', () => {
 
     it('includes npm install command in Anthropic SDK error', async () => {
       vi.resetModules();
-      reapplyAllMocks();
-
-      vi.doMock('@anthropic-ai/sdk', () => {
-        throw new Error('Cannot find module');
-      });
+      reapplyAllMocks('@anthropic-ai/sdk');
 
       const { runAgent } = await import('../agent-runner.js');
 
@@ -718,11 +706,7 @@ describe('agent-runner', () => {
 
     it('throws install instructions when OpenAI SDK import fails', async () => {
       vi.resetModules();
-      reapplyAllMocks();
-
-      vi.doMock('openai', () => {
-        throw new Error('Cannot find module');
-      });
+      reapplyAllMocks('openai');
 
       const { runAgent } = await import('../agent-runner.js');
 
@@ -733,11 +717,7 @@ describe('agent-runner', () => {
 
     it('includes npm install command in OpenAI SDK error', async () => {
       vi.resetModules();
-      reapplyAllMocks();
-
-      vi.doMock('openai', () => {
-        throw new Error('Cannot find module');
-      });
+      reapplyAllMocks('openai');
 
       const { runAgent } = await import('../agent-runner.js');
 
